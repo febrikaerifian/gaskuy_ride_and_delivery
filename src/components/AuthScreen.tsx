@@ -13,6 +13,8 @@ export default function AuthScreen({ signedIn = false }: { signedIn?: boolean })
   const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needVerify, setNeedVerify] = useState(false);
+  const [resending, setResending] = useState(false);
 
   const goToRole = async () => {
     const supabase = createClient();
@@ -29,11 +31,13 @@ export default function AuthScreen({ signedIn = false }: { signedIn?: boolean })
     e.preventDefault();
     setLoading(true);
     setError(null);
+    setNeedVerify(false);
     const supabase = createClient();
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       const msg = (error.message || "").toLowerCase();
       if (msg.includes("email not confirmed")) {
+        setNeedVerify(true);
         setError("Email belum dikonfirmasi. Cek inbox/spam email kamu lalu klik link konfirmasi, baru login.");
       } else if (msg.includes("invalid login credentials")) {
         setError("Email atau password tidak sesuai. Pastikan akun sudah terdaftar dan password benar.");
@@ -44,6 +48,15 @@ export default function AuthScreen({ signedIn = false }: { signedIn?: boolean })
       return;
     }
     await goToRole();
+  };
+
+  const resendVerification = async () => {
+    setResending(true);
+    setError(null);
+    const supabase = createClient();
+    const { error } = await supabase.auth.resend({ type: "signup", email });
+    setError(error ? `Gagal kirim ulang: ${error.message}` : "Email verifikasi dikirim ulang. Cek inbox/spam.");
+    setResending(false);
   };
 
   return (
@@ -131,7 +144,17 @@ export default function AuthScreen({ signedIn = false }: { signedIn?: boolean })
 
               {error && (
                 <div className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-2xl px-4 py-3">
-                  {error}
+                  <p>{error}</p>
+                  {needVerify && (
+                    <button
+                      type="button"
+                      onClick={resendVerification}
+                      disabled={resending}
+                      className="mt-2 font-bold text-orange-600 underline disabled:opacity-50"
+                    >
+                      {resending ? "Mengirim..." : "Kirim ulang email verifikasi"}
+                    </button>
+                  )}
                 </div>
               )}
 

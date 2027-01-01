@@ -12,19 +12,32 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [needVerify, setNeedVerify] = useState(false);
+  const [resending, setResending] = useState(false);
   const [error, setError] = useState<string | null>(
     params.get("error") === "not_admin" ? "Akun ini bukan admin. Silakan login dengan akun admin." : null
   );
+
+  const resendVerification = async () => {
+    setResending(true);
+    setError(null);
+    const supabase = createClient();
+    const { error } = await supabase.auth.resend({ type: "signup", email });
+    setError(error ? `Gagal kirim ulang: ${error.message}` : "Email verifikasi dikirim ulang. Cek inbox/spam.");
+    setResending(false);
+  };
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
+    setNeedVerify(false);
     const supabase = createClient();
     const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
     if (signInError) {
       const msg = (signInError.message || "").toLowerCase();
       if (msg.includes("email not confirmed")) {
+        setNeedVerify(true);
         setError("Email belum dikonfirmasi. Cek inbox/spam lalu klik link konfirmasi.");
       } else if (msg.includes("invalid login credentials")) {
         setError("Email atau password tidak sesuai.");
@@ -88,7 +101,16 @@ export default function AdminLoginPage() {
                 <button type="button" onClick={() => setShow((v) => !v)} className="text-slate-400">{show ? <EyeOff size={16} /> : <Eye size={16} />}</button>
               </div>
             </div>
-            {error && <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2.5">{error}</p>}
+            {error && (
+              <div className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2.5">
+                <p>{error}</p>
+                {needVerify && (
+                  <button type="button" onClick={resendVerification} disabled={resending} className="mt-2 font-bold text-orange-600 underline disabled:opacity-50">
+                    {resending ? "Mengirim..." : "Kirim ulang email verifikasi"}
+                  </button>
+                )}
+              </div>
+            )}
             <button type="submit" disabled={loading} className="w-full bg-cta-gradient text-white font-bold rounded-xl py-3.5 text-sm flex items-center justify-center gap-2 disabled:opacity-60">
               {loading ? "Memproses..." : "Masuk Console"} <ArrowRight size={16} />
             </button>
