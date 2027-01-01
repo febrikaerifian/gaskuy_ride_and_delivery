@@ -6,6 +6,7 @@ import MapTracker from "@/components/MapTracker";
 import { createClient } from "@/lib/supabase/client";
 import { formatIDR, waLink } from "@/lib/utils";
 import { unpackOrder, serviceLabel, driverPlate } from "@/lib/gaskuy";
+import { fetchRoute, haversineKm } from "@/lib/routing";
 import { heartbeatPresence } from "@/lib/presence";
 import { Badge } from "@/components/ui";
 import { Navigation, Phone, CheckCircle2, MapPin, Bike, RefreshCw } from "lucide-react";
@@ -23,7 +24,10 @@ export default function DriverActivePage() {
   const [acting, setActing] = useState<string | null>(null);
   const watchRef = useRef<number | null>(null);
   const activeIdsRef = useRef<string[]>([]);
+  const ordersRef = useRef<Order[]>([]);
   const coordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const [routeGeom, setRouteGeom] = useState<Record<string, [number, number][]>>({});
+  const [distToPickup, setDistToPickup] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     const supabase = createClient();
@@ -37,6 +41,7 @@ export default function DriverActivePage() {
       .order("created_at", { ascending: false });
     const list = (data as Order[]) || [];
     setOrders(list);
+    ordersRef.current = list;
     activeIdsRef.current = list.map((o) => o.id);
     if (list.length) {
       const ids = Array.from(new Set(list.map((o) => o.customer_id)));
@@ -68,12 +73,27 @@ export default function DriverActivePage() {
   }, [load]);
 
   useEffect(() => {
+    const ctrl = new AbortController();
+    orders.forEach((o) => {
+      if (o.pickup_lat == null || o.pickup_lng == null || o.dest_lat == null || o.dest_lng == null) return;
+      fetchRoute(
+        { lat: o.pickup_lat, lng: o.pickup_lng },
+        { lat: o.dest_lat, lng: o.dest_lng },
+        ctrl.signal
+      ).then((r) => setRouteGeom((prev) => prev[o.id] ? prev : { ...prev, [o.id]: r.geometry }));
+    });
+    return () => ctrl.abort();
+  }, [orders]);
+
+  useEffect(() => {
     if (!("geolocation" in navigator)) return;
     const supabase = createClient();
     watchRef.current = navigator.geolocation.watchPosition(
       async (pos) => {
         coordsRef.current = { lat: pos.coords.latitude, lng: pos.coords.longitude };
         heartbeatPresence(coordsRef.current.lat, coordsRef.current.lng).catch(() => {});
+        const pending = ordersRef.current.find((o) => (o.status === "accepted" || o.status === "picking_up") && o.pickup_lat != null && o.pickup_lng != null);
+        setDistToPickup(pending ? haversineKm(coordsRef.current, { lat: pending.pickup_lat!, lng: pending.pickup_lng! }) : null);
         if (activeIdsRef.current.length === 0) return;
         await supabase
           .from("orders")
@@ -132,7 +152,7 @@ export default function DriverActivePage() {
                 </Badge>
               </div>
 
-              {pickup && <MapTracker pickup={pickup} dest={dest} driver={pos} height={190} />}
+              {pickup && <MapTracker pickup={pickup} dest={dest} driver={pos} routeGeometry={routeGeom[o.id]} height={190} />}
 
               <div className="text-[11px] text-slate-600 space-y-1.5">
                 <p className="flex items-start gap-1.5"><MapPin size={12} className="text-emerald-600 mt-0.5 shrink-0" /><span><span className="text-slate-400">Jemput:</span> {pickupAddress || "-"}</span></p>
@@ -160,11 +180,14 @@ export default function DriverActivePage() {
               </div>
 
               <div className="flex gap-2 pt-1">
-                {(o.status === "accepted" || o.status === "picking_up") && (
-                  <button onClick={() => updateStatus(o, "delivering")} disabled={acting === o.id} className="flex-1 bg-orange-500 text-white font-semibold rounded-xl py-2.5 text-sm disabled:opacity-60">
-                    {acting === o.id ? "..." : "Mulai Antar"}
-                  </button>
-                )}
+                {(o.status === "accepted" || o.status === "picking_up") && (() => {
+                  const reached = distToPickup == null || distToPickup <= 0.12;
+                  return (
+                    <button onClick={() => updateStatus(o, "delivering")} disabled={acting === o.id || !reached} className="flex-1 bg-orange-500 text-white font-semibold rounded-xl py-2.5 text-sm disabled:opacity-60">
+                      {acting === o.id ? "..." : reached ? "Mulai Antar" : `Menuju Jemput (${Math.round(distToPickup! * 1000)} m)`}
+                    </button>
+                  );
+                })()}
                 {o.status === "delivering" && (
                   <button onClick={() => updateStatus(o, "completed", { payment_status: "paid" })} disabled={acting === o.id} className="flex-1 bg-emerald-600 text-white font-semibold rounded-xl py-2.5 text-sm flex items-center justify-center gap-2 disabled:opacity-60">
                     <CheckCircle2 size={16} /> {acting === o.id ? "..." : "Selesai & Tunai Diterima"}

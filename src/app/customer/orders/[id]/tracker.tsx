@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { fetchRoute } from "@/lib/routing";
+import { fetchRoute, haversineKm } from "@/lib/routing";
 import Link from "next/link";
 import {
   Bike,
@@ -60,6 +60,7 @@ export default function OrderTracker({
   const [driver, setDriver] = useState(initialDriver);
   const [pickupAddress] = useState(initialPickupAddress);
   const [routeGeometry, setRouteGeometry] = useState<[number, number][]>([]);
+  const [routeMin, setRouteMin] = useState<number | null>(null);
 
   useEffect(() => {
     const supabase = createClient();
@@ -94,18 +95,27 @@ export default function OrderTracker({
     (order.pickup_lat && order.pickup_lng && order.dest_lat && order.dest_lng
       ? (Math.hypot(order.dest_lat - order.pickup_lat, order.dest_lng - order.pickup_lng) * 111 * 1.3)
       : 2);
-  const eta = estimateEtaMinutes(distanceKm);
   const isDone = order.status === "completed";
   const isCancelled = order.status === "cancelled";
 
   const pickup = order.pickup_lat && order.pickup_lng ? { lat: order.pickup_lat, lng: order.pickup_lng, label: pickupAddress || "Jemput" } : null;
   const dest = order.dest_lat && order.dest_lng ? { lat: order.dest_lat, lng: order.dest_lng, label: meta.destAddress || "Tujuan" } : null;
   const driverPos = order.driver_lat && order.driver_lng ? { lat: order.driver_lat, lng: order.driver_lng, label: "Driver" } : null;
+  const baseEta = routeMin ?? estimateEtaMinutes(distanceKm);
+  const remainingKm = driverPos && dest ? haversineKm(driverPos, dest) * 1.3 : distanceKm;
+  const ratio = remainingKm / Math.max(distanceKm, 0.2);
+  const eta = order.status === "delivering" || order.status === "picking_up"
+    ? Math.max(1, Math.round(baseEta * Math.min(1, ratio)))
+    : baseEta;
+  const etaText = isDone ? "Selesai" : isCancelled ? "Dibatalkan" : eta <= 5 ? `~${eta} menit` : estimateEtaLabel(eta);
 
   useEffect(() => {
     if (!pickup || !dest) return;
     const ctrl = new AbortController();
-    fetchRoute(pickup, dest, ctrl.signal).then((r) => setRouteGeometry(r.geometry));
+    fetchRoute(pickup, dest, ctrl.signal).then((r) => {
+      setRouteGeometry(r.geometry);
+      setRouteMin(r.durationMin);
+    });
     return () => ctrl.abort();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickup?.lat, pickup?.lng, dest?.lat, dest?.lng]);
@@ -144,7 +154,7 @@ export default function OrderTracker({
               </span>
               <span className={`inline-flex items-center gap-1 rounded-full text-[10px] font-bold px-2.5 py-1 ${isDone ? "bg-emerald-50 text-emerald-700" : isCancelled ? "bg-red-50 text-red-600" : "bg-emerald-600 text-white"}`}>
                 <Clock size={11} />
-                {isDone ? "Selesai" : isCancelled ? "Dibatalkan" : `Estimasi ${estimateEtaLabel(eta)}`}
+                {isDone ? "Selesai" : isCancelled ? "Dibatalkan" : `Estimasi ${etaText}`}
               </span>
             </div>
           </div>
